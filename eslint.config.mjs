@@ -7,6 +7,7 @@ export default [
   {
     rules: {
       'no-debugger': 'off',
+      'no-return-await': 'error',
       '@typescript-eslint/no-non-null-assertion': 'off',
       '@typescript-eslint/no-invalid-void-type': 'off',
       '@typescript-eslint/unified-signatures': 'off'

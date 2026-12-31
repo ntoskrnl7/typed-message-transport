@@ -226,8 +226,8 @@ export type Response<T extends Type<MessageMap>, MessageMap extends MessageSchem
  * @public
  */
 export type ListenerArgs<MessageMap extends MessageSchema> = {
-    [T in keyof MessageMap]: MessageMap[T] extends { request: infer Request extends unknown[] }
-    ? [type: T, args: Request]
+    [T in keyof MessageMap]: MessageMap[T] extends { request: infer Args extends unknown[] }
+    ? [type: T, args: Args]
     : [type: T, args: []]
 }[keyof MessageMap];
 
@@ -281,8 +281,8 @@ export type MustReturnFromDone = {
  * @public
  */
 export type HandlerArgs<MessageMap extends MessageSchema> = {
-    [T in keyof MessageMap]: MessageMap[T] extends { request: infer Request extends unknown[] }
-    ? [type: T, args: Request, done: (value: MessageMap[T] extends { response: infer Response } ? Response : void) => MustReturnFromDone]
+    [T in keyof MessageMap]: MessageMap[T] extends { request: infer Args extends unknown[] }
+    ? [type: T, args: Args, done: (value: MessageMap[T] extends { response: infer Response } ? Response : void) => MustReturnFromDone]
     : [type: T, args: [], done: (value: MessageMap[T] extends { response: infer Response } ? Response : void) => MustReturnFromDone]
 }[keyof MessageMap];
 
@@ -346,7 +346,7 @@ export class MessageTransport<SendMessageMap extends MessageSchema = EmptyMessag
      * Sequence counter used to generate unique call IDs for each request.
      * This ensures that each request can be uniquely identified for proper response handling.
      */
-    readonly #seq: JSBI = JSBI.BigInt(0);
+    #seq: JSBI = JSBI.BigInt(0);
 
     /**
      * A generic handler that processes incoming messages. This handler is invoked when no specific handler
@@ -371,17 +371,11 @@ export class MessageTransport<SendMessageMap extends MessageSchema = EmptyMessag
      */
     readonly #emitter = new EventEmitter();
 
-    /**
-     * Event emitter specifically for handling responses to messages that have been sent.
-     * It listens for responses related to a specific `callId`.
-     */
-    readonly #responseEmitter = new EventEmitter();
-
-    /**
-     * Event emitter for handling error or rejection messages that occur during message processing.
-     * It listens for errors and notifies listeners with the provided error message.
-     */
-    readonly #rejectionEmitter = new EventEmitter();
+    // The first response or rejection removes both callbacks for the request.
+    readonly #pending = new Map<CallId, {
+        resolve(value: unknown): void;
+        reject(error: unknown): void;
+    }>();
 
     /**
      * A list of message types that are considered "prepared" and ready for processing.
@@ -416,7 +410,14 @@ export class MessageTransport<SendMessageMap extends MessageSchema = EmptyMessag
      * @returns {CallId} A unique call ID.
      */
     #generateCallId(): CallId {
-        return (JSBI.add(this.#seq, JSBI.BigInt(1)).toString() + '-' + Math.random()) as CallId;
+        this.#seq = JSBI.add(this.#seq, JSBI.BigInt(1));
+        return `${this.#seq.toString()}-${Math.random()}`;
+    }
+
+    #takePending(callId: CallId) {
+        const pending = this.#pending.get(callId);
+        if (pending) this.#pending.delete(callId);
+        return pending;
     }
 
     /**
@@ -447,9 +448,9 @@ export class MessageTransport<SendMessageMap extends MessageSchema = EmptyMessag
                 if (entry.receivedLength === entry.totalLength) {
                     const fullData = new Uint8Array(entry.totalLength);
                     let offset = 0;
-                    for (const chunk of entry.chunks) {
-                        fullData.set(chunk, offset);
-                        offset += chunk.byteLength;
+                    for (const part of entry.chunks) {
+                        fullData.set(part, offset);
+                        offset += part.byteLength;
                     }
                     console('debug', `[${callId}] Full data received`);
                     this.#partialMessageMap.delete(callId);
@@ -553,7 +554,7 @@ export class MessageTransport<SendMessageMap extends MessageSchema = EmptyMessag
                             const idx = this.#preparedTypes.indexOf(args[0] as string);
                             if (idx !== -1) this.#preparedTypes.splice(idx, 1);
                         } else if (type === '$tmt$rejection-error' && callId) {
-                            this.#rejectionEmitter.emit(callId, ...args);
+                            this.#takePending(callId)?.reject(args[0]);
                         } else if (type) {
                             // Triggers events that do not return results such as `on` or `once`
                             this.#emitter.emit(type, ...args);
@@ -582,7 +583,7 @@ export class MessageTransport<SendMessageMap extends MessageSchema = EmptyMessag
                             });
                         } else if (callId) {
                             console('debug', callId, ...args);
-                            this.#responseEmitter.emit(callId, ...args);
+                            this.#takePending(callId)?.resolve(args[0]);
                         }
                     } catch (error) {
                         console('warn', error);
@@ -613,8 +614,6 @@ export class MessageTransport<SendMessageMap extends MessageSchema = EmptyMessag
      * The constructor also initializes listeners and sets up message handling for the provided `channel`.
      */
     constructor(channel: TransportChannel | WebSocket | RTCDataChannel, serializer: MessageSerializer = SuperJSON) {
-        this.#responseEmitter.setMaxListeners(0);
-        this.#rejectionEmitter.setMaxListeners(0);
         this.#preparedTypesEmitter.setMaxListeners(0);
 
         this.#channel = channel;
@@ -785,6 +784,20 @@ export class MessageTransport<SendMessageMap extends MessageSchema = EmptyMessag
         this.#sendRaw([{ callId, type }, ...args], callId);
     }
 
+    #request<T extends Type<SendMessageMap>>(type: T, args: Request<T, SendMessageMap>) {
+        const callId = this.#generateCallId();
+        // Register before sending because a synchronous channel can reply immediately.
+        const response = new Promise<Response<T, SendMessageMap>>((resolve, reject) => {
+            this.#pending.set(callId, { resolve, reject });
+        });
+        try {
+            this.#send(type, callId, ...args);
+        } catch (error) {
+            this.#pending.delete(callId);
+            throw error;
+        }
+        return response;
+    }
 
     /**
      * Sends a message and waits until the handler for the message type is ready (when the handler is registered).
@@ -808,13 +821,7 @@ export class MessageTransport<SendMessageMap extends MessageSchema = EmptyMessag
      */
     async sendAndWait<T extends Type<SendMessageMap>>(type: T, ...args: Request<T, SendMessageMap>) {
         await this.waitUntilReady(type);
-        const callId = this.#generateCallId();
-        const pr = new Promise<Response<T, SendMessageMap>>((resolve, reject) => {
-            this.#responseEmitter.once(callId, resolve);
-            this.#rejectionEmitter.once(callId, reject);
-        });
-        this.#send(type, callId, ...args);
-        return pr;
+        return this.#request(type, args);
     }
 
     /**
@@ -828,8 +835,14 @@ export class MessageTransport<SendMessageMap extends MessageSchema = EmptyMessag
             return;
         }
         await new Promise<void>(resolve => {
-            this.#preparedTypesEmitter.once('*', resolve);
-            this.#preparedTypesEmitter.once(type as string, resolve);
+            // Remove both listeners as soon as either handler is ready.
+            const ready = () => {
+                this.#preparedTypesEmitter.off('*', ready);
+                this.#preparedTypesEmitter.off(type as string, ready);
+                resolve();
+            };
+            this.#preparedTypesEmitter.on('*', ready);
+            this.#preparedTypesEmitter.on(type as string, ready);
         });
     }
 
@@ -869,12 +882,6 @@ export class MessageTransport<SendMessageMap extends MessageSchema = EmptyMessag
         if (!this.isHandlerReady(type)) {
             return undefined;
         }
-        const callId = this.#generateCallId();
-        const pr = new Promise<Response<T, SendMessageMap>>((resolve, reject) => {
-            this.#responseEmitter.once(callId, resolve);
-            this.#rejectionEmitter.once(callId, reject);
-        });
-        this.#send(type, callId, ...args);
-        return pr;
+        return this.#request(type, args);
     }
 }

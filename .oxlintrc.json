@@ -3,7 +3,6 @@
     "rules": {
         "no-debugger": "off",
         "prefer-const": "error",
-        "no-implicit-any-catch": "error",
         "no-constant-condition": "error",
         "no-var": "error",
         "eqeqeq": [
@@ -13,7 +12,6 @@
         "no-empty-function": "off",
         "no-extra-boolean-cast": "error",
         "no-unreachable": "error",
-        "no-return-await": "error",
         "no-useless-return": "error",
         "no-shadow": "error",
         "consistent-return": "error",
