@@ -1,4 +1,5 @@
-namespace globalThis {
-    // eslint-disable-next-line no-var
+export {};
+
+declare global {
     var loggingEnabled: boolean;
 }

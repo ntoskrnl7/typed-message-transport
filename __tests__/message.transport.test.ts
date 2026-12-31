@@ -1,8 +1,6 @@
 import { EmptyMessageMap, MessageTransport, TransportChannel } from '..';
 import { SuperJSON } from '../superJSON';
-import { parse, stringify } from 'flatted';
-
-const Flatted = { parse, stringify };
+import * as Flatted from 'flatted';
 
 type Test1MessageMap = {
     'test1-message': {

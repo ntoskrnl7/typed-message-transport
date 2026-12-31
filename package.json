@@ -1,36 +1,40 @@
 {
   "name": "typed-message-transport",
-  "version": "0.5.9",
+  "version": "0.5.12",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ntoskrnl7/typed-message-transport.git"
+  },
   "scripts": {
     "lint:es": "eslint src/*.ts",
     "lint:ox": "oxlint ./src",
     "lint": "concurrently npm:lint:es npm:lint:ox",
     "build": "tsc && esbuild src/superJSON.ts --bundle --outfile=superJSON.js --format=cjs",
     "extractTypes": "npx tsc -p tsconfig.dts.json && npx api-extractor run --local",
-    "test": "npm run build && jest --preset ts-jest",
-    "prepublishOnly": "npm run lint && npm run build && npm test && npm run extractTypes"
+    "test": "npm run build && tsc -p tsconfig.test.json && jest --preset ts-jest",
+    "prepublishOnly": "npm run lint && npm test && npm run extractTypes"
   },
   "dependencies": {
     "events": "^3.3.0",
     "jsbi": "^4.3.2",
     "snappyjs": "^0.7.0",
-    "superjson": "^2.2.6"
+    "superjson": "^2.2.7"
   },
   "devDependencies": {
-    "@microsoft/api-extractor": "^7.55.2",
+    "@microsoft/api-extractor": "^7.61.3",
     "@types/chai": "^5.2.3",
     "@types/jest": "^30.0.0",
-    "@types/node": "^25.0.3",
+    "@types/node": "^26.6.12",
     "@types/snappyjs": "^0.7.1",
-    "concurrently": "^9.2.1",
-    "esbuild": "^0.27.2",
-    "eslint": "^9.39.0",
-    "flatted": "^3.3.3",
-    "jest": "^30.2.0",
-    "oxlint": "^1.33.0",
-    "ts-jest": "^29.4.6",
-    "typescript": "^5.9.3",
-    "typescript-eslint": "^8.50.0"
+    "concurrently": "^10.1.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "flatted": "^3.6.1",
+    "jest": "^30.5.2",
+    "oxlint": "^1.100.0",
+    "ts-jest": "^29.4.16",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.79.0"
   },
   "files": [
     "types",
